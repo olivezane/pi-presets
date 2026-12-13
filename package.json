@@ -6,6 +6,9 @@
     "pi-package"
   ],
   "license": "MIT",
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
   "scripts": {
     "test": "node test/main.mjs"
   },
