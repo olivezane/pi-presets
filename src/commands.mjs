@@ -3,33 +3,36 @@ import { isDeepStrictEqual as equal } from "node:util";
 import { Catalog, messageOf, packageKey, sourceOf } from "./model.mjs";
 import { createStore } from "./files.mjs";
 import { diff, hasDrift, plan, sync } from "./runtime.mjs";
-import { describe, editPackages, manage, names, requireName, show } from "./actions.mjs";
-
-const usage = [
-  "list", "show [name]", "use [name]", "default [name]",
-  "diff [name]    preview disk -> preset", "sync           import disk into the active preset",
-  "apply          reapply the active preset", "create <name> [parent]", "clone <name> <copy>",
-  "rename <name> <new>", "delete <name>", "add [name] <source...>", "remove [name] <source...>",
-  "shared [add|remove <source...>]", "update [name...|*]", "backups", "restore <backup-id>", "disable", "help",
-];
-const help = usage.map((line) => "/preset " + line).join("\n");
+import { deletionBlock, describe, editPackages, manage, names, requireName, show } from "./actions.mjs";
+import { actionCompletions, chooseAction, chooseBackup, help, promptArgs } from "./menu.mjs";
 
 function complete(prefix, load, store) {
   const words = prefix.trimStart().split(/\s+/);
   const fragment = words.pop();
   const [action, target] = words;
-  const suggest = (values) => {
+  const suggest = (values, describeItem) => {
     const matches = [...new Set(values)].filter((s) => s.startsWith(fragment) && !/\s/.test(s));
-    return matches.length ? matches.map((label) => ({ label, value: [...words, label].join(" ") })) : null;
+    return matches.length ? matches.map((label) => ({
+      label, value: [...words, label].join(" "), description: describeItem?.(label),
+    })) : null;
   };
-  if (!action) return suggest(usage.map((line) => line.split(" ")[0]));
-  if (action === "shared" && !target) return suggest(["add", "remove"]);
+  if (!action) return actionCompletions(fragment);
+  if (action === "shared" && !target) return actionCompletions(fragment, true);
   if (action === "restore" && !target) return suggest(store.listBackups());
   const { cfg, catalog } = load();
   const all = names(cfg);
-  if (!target && ["show", "use", "default", "add", "delete", "rename", "clone", "diff"].includes(action)) return suggest(all);
-  if (action === "create" && words.length === 2) return suggest(all);
-  if (action === "update" && !words.includes("*")) return suggest(target ? all.filter((s) => !words.slice(1).includes(s)) : ["*", ...all]);
+  const describePreset = (name) => {
+    if (name === "*") return "更新所有预设";
+    const parts = [];
+    if (name === cfg.active) parts.push("当前");
+    if (name === (cfg.default ?? "default")) parts.push("默认");
+    parts.push(catalog.resolve(name).packages.length + " 个包");
+    return parts.join(" · ");
+  };
+  if (!target && action === "delete") return suggest(all.filter((name) => !deletionBlock(cfg, name)), describePreset);
+  if (!target && ["show", "use", "default", "add", "rename", "clone", "diff"].includes(action)) return suggest(all, describePreset);
+  if (action === "create" && words.length === 2) return suggest(all, describePreset);
+  if (action === "update" && !words.includes("*")) return suggest(target ? all.filter((s) => !words.slice(1).includes(s)) : ["*", ...all], describePreset);
   const remaining = (list, from) => list.filter((item) => catalog.key(item) !== catalog.selfKey)
     .map(sourceOf).filter((s) => !words.slice(from).includes(s));
   if (action === "shared" && target === "remove") return suggest(remaining(cfg.shared ?? [], 2));
@@ -107,8 +110,13 @@ export function registerPresets(pi, { dir, self, identity, update }) {
   }
 
   async function run(args, ctx) {
-    const [action, ...rest] = args.trim().split(/\s+/).filter(Boolean);
-    const [first] = rest;
+    let [action, ...rest] = args.trim().split(/\s+/).filter(Boolean);
+    const interactive = ctx.hasUI && typeof ctx.ui.select === "function";
+    const fromMenu = !action && interactive;
+    if (fromMenu) {
+      action = await chooseAction(ctx.ui);
+      if (!action) return;
+    }
     // Recovery must work even if a live JSON file no longer parses.
     if (action === "backups" && !rest.length) {
       return ctx.ui.notify(store.listBackups().join("\n") || "No backups.", "info");
@@ -116,10 +124,12 @@ export function registerPresets(pi, { dir, self, identity, update }) {
     if (action === "restore") {
       idle(ctx);
       if (!ctx.hasUI) throw new Error("Restoring a backup needs the interactive UI.");
-      if (rest.length !== 1) throw new Error("Usage: /preset restore <backup-id>");
+      if (rest.length > 1 || (!interactive && !rest.length)) throw new Error("Usage: /preset restore <backup-id>");
       const raw = store.snapshot();
-      const old = prepare(store.readBackup(first));
-      if (!await ctx.ui.confirm("Restore backup " + first + "?", "Replace presets, settings and user MCP configuration. The current files will also be backed up.")) return;
+      const id = rest[0] ?? await chooseBackup(ctx.ui, store.listBackups());
+      if (!id) return;
+      const old = prepare(store.readBackup(id));
+      if (!await ctx.ui.confirm(`恢复备份 ${id}？`, "将替换预设、用户设置和 MCP 配置。恢复前会备份当前文件。")) return;
       const { catalog, cfg, settings, mcp, state } = old;
       if (catalog.selfKey && !settings.packages?.some((e) => catalog.key(e) === catalog.selfKey)) {
         const entry = cfg.shared.find((e) => catalog.key(e) === catalog.selfKey);
@@ -129,6 +139,11 @@ export function registerPresets(pi, { dir, self, identity, update }) {
       return reload(ctx, undo);
     }
     const data = load();
+    if (interactive) {
+      rest = await promptArgs(ctx.ui, data, action, rest, fromMenu);
+      if (!rest) return;
+    }
+    const [first] = rest;
     const { cfg, settings, state, catalog } = data;
     const all = names(cfg);
     const active = cfg.active;
@@ -144,7 +159,9 @@ export function registerPresets(pi, { dir, self, identity, update }) {
     if (action === "list") return info(all.map((name) => describe(data, name)).join("\n") || "No presets.");
     if (action === "show") return info(show(data, requireName(cfg, first ?? needActive())));
     if (action === "diff") return info(diff(data, requireName(cfg, first ?? needActive())));
-    if (action === "shared" && !first) return info("Shared packages: " + ((cfg.shared ?? []).map(sourceOf).join(", ") || "(none)"));
+    if (action === "shared" && (!first || (first === "list" && rest.length === 1))) {
+      return info("Shared packages: " + ((cfg.shared ?? []).map(sourceOf).join(", ") || "(none)"));
+    }
     if (action === "default" && !first) return info("Default preset: " + (cfg.default ?? "default"));
 
     // A deliberate switch can take ownership. Edits based on a stale session cannot.
@@ -156,12 +173,10 @@ export function registerPresets(pi, { dir, self, identity, update }) {
     };
 
     if (action === "use") {
-      if (!first && !ctx.hasUI) return info(summary);
-      const name = first ?? await ctx.ui.select("Preset (active: " + (active ?? "-") + ")", all);
-      if (!name) return;
-      requireName(cfg, name);
+      if (!first) return info(summary);
+      requireName(cfg, first);
       protectDisk();
-      return apply(ctx, data, name);
+      return apply(ctx, data, first);
     }
     if (action === "sync" || action === "apply") {
       needActive();
@@ -210,7 +225,7 @@ export function registerPresets(pi, { dir, self, identity, update }) {
       idle(ctx);
       if (!catalog.selfKey) throw new Error("This instance is not installed as a user package.");
       if (!ctx.hasUI) throw new Error("Disabling pi-presets needs the interactive UI.");
-      if (!await ctx.ui.confirm("Disable pi-presets?", "Remove the switcher from your packages and presets. Reinstall it to use /preset again.")) return;
+      if (!await ctx.ui.confirm("停用 pi-presets？", "将从用户包列表和预设中移除切换器。重新安装后才能再用 /preset。")) return;
       const other = (entry) => catalog.key(entry) !== catalog.selfKey;
       cfg.shared = cfg.shared.filter(other);
       settings.packages = (settings.packages ?? []).filter(other);
@@ -223,7 +238,7 @@ export function registerPresets(pi, { dir, self, identity, update }) {
   }
 
   pi.registerCommand("preset", {
-    description: "Switch and manage extension presets. Run /preset for help.",
+    description: "切换和管理插件预设。直接回车打开操作菜单。",
     getArgumentCompletions: (prefix) => {
       try {
         return complete(prefix, load, store);

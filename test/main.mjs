@@ -884,6 +884,119 @@ for (const presets of [
 		!("defaultModel" in live) && live.unrelated === 123);
 }
 
+// --- guided commands use the same handlers as typed commands ----------------
+async function menuSetup(options = {}) {
+	const t = await setup({ settings: { packages: ["npm:a"] }, presets: scenarios, hasUI: true, confirm: false, ...options });
+	const dialogs = [];
+	async function run(args, ...answers) {
+		t.ctx.ui.select = async (title, items) => {
+			dialogs.push({ title, items });
+			const answer = answers.shift();
+			if (answer === undefined) return undefined;
+			return items.find((s) => s === answer || s.startsWith(answer + " "));
+		};
+		t.ctx.ui.input = async (title, placeholder) => {
+			dialogs.push({ title, placeholder });
+			return answers.shift();
+		};
+		await t.run(args);
+		if (answers.length) throw new Error("Unused menu answers for " + (args || "/preset") + ": " + t.last());
+	}
+	return { ...t, dialogs, run, choose: (...answers) => run("", ...answers) };
+}
+
+{
+	const t = await menuSetup();
+	const snapshot = createStore(t.dir).snapshot();
+	await t.choose(undefined);
+	const menu = t.dialogs[0].items;
+	const completions = t.cmd.getArgumentCompletions("");
+	ok("the menu and completions cover every action with matching descriptions", completions.length === 19 &&
+		completions.every(({ label, description }) => menu.some((s) => s.startsWith(label + " ") && description.startsWith(s.slice(label.length).trim()))));
+	ok("Chinese terms complete to invokable English commands", t.cmd.getArgumentCompletions("切换").some((item) => item.value === "use") &&
+		t.cmd.getArgumentCompletions("shared 移除")[0].value === "shared remove");
+	ok("preset completions explain scope and count", t.cmd.getArgumentCompletions("use d")[0].description === "当前 · 默认 · 1 个包");
+	ok("delete completion omits protected names", same(t.cmd.getArgumentCompletions("delete ").map((item) => item.value), ["delete web"]));
+	await t.choose("help");
+	ok("help includes syntax and explanations", t.last().includes("/preset create <name> [parent]") && t.last().includes("新建预设"));
+	await t.choose("list");
+	ok("the list action does not require an argument", t.last().includes("default [active, default]"));
+	await t.choose("show", "web");
+	ok("guided show uses the selected preset", t.last().includes("npm:b"));
+	await t.choose("diff", "web");
+	ok("guided diff previews the selected target", t.last().includes("+ npm:b"));
+	await t.choose("use", undefined);
+	await t.choose("update", undefined);
+	await t.choose("create", "scratch", undefined);
+	await t.choose("rename", "web", undefined);
+	await t.choose("add", "default", "   ");
+	await t.choose("remove", "default", undefined);
+	await t.choose("shared", undefined);
+	await t.choose("apply");
+	await t.choose("sync");
+	ok("cancel at any step leaves disk, updates and reloads alone", same(createStore(t.dir).snapshot(), snapshot) &&
+		t.reloads() === 0 && !t.updates.length && !t.backups().length && t.asked.length === 2 &&
+		!t.notify.some((message) => message.startsWith("error:")));
+	const count = t.dialogs.length;
+	await t.run("help");
+	await t.run("show web");
+	await t.run("default");
+	await t.run("shared");
+	ok("complete typed commands bypass the menu", t.dialogs.length === count && t.last().includes("Shared packages"));
+}
+
+{
+	const t = await menuSetup();
+	await t.choose("create", "child", "web");
+	await t.choose("clone", "child", "copy");
+	await t.run("rename copy", "independent");
+	const cfg = t.read("presets.json");
+	ok("guided create, clone and partial rename preserve normal semantics", cfg.presets.child.extends === "web" &&
+		!cfg.presets.independent.extends && same(cfg.presets.independent.packages, ["npm:b"]));
+	await t.choose("delete", "child");
+	ok("guided delete hides protected presets and still confirms", same(t.dialogs.at(-1).items, ["child", "independent"]) &&
+		t.asked[0].includes("child") && t.read("presets.json").presets.child);
+	await t.choose("default", "child");
+	ok("the default action can set the exit target", t.read("presets.json").default === "child");
+	await t.choose("use", "web");
+	ok("guided use applies the preset once", t.read("presets.json").active === "web" && t.reloads() === 1);
+	await t.choose("update", "child");
+	ok("single-target update does not update every preset", t.updates.length === 1 && same(t.updates[0].packages, ["npm:b"]));
+	await t.choose("update", "全部预设");
+	ok("guided update can update all presets", t.updates.length === 5);
+}
+
+{
+	const self = { source: "npm:switcher" };
+	const t = await menuSetup({ self, settings: { packages: [self.source, "npm:a"] } });
+	await t.choose("add", "web", "npm:new npm:other");
+	await t.run("remove web", "npm:new");
+	ok("guided package editing targets the selected preset without reloading another", t.reloads() === 0 &&
+		same(t.read("presets.json").presets.web.packages, ["npm:b", "npm:other"]));
+	await t.choose("shared", "add", "npm:a");
+	await t.choose("shared", "list");
+	ok("a local package can be shared without retyping its source", t.last().includes("npm:a"));
+	await t.choose("shared", "remove", "npm:a");
+	ok("the shared removal picker hides the switcher", same(t.dialogs.at(-1).items, ["npm:a"]) &&
+		same(t.read("settings.json").packages, [self.source]));
+	await t.choose("remove", "default");
+	ok("an empty removal list yields a useful notice", t.last().includes("没有可移除的包"));
+	await t.choose("disable");
+	ok("guided disable still requires confirmation", t.asked.length === 1 && same(t.read("settings.json").packages, [self.source]));
+}
+
+{
+	const t = await menuSetup({ confirm: true });
+	await t.choose("restore");
+	ok("missing backups do not open an empty dialog", t.last().includes("还没有") && t.dialogs.length === 1);
+	await t.run("create extra");
+	const [id] = t.backups();
+	t.write("presets.json", "{broken");
+	await t.choose("restore", id);
+	ok("the recovery menu works even when live JSON cannot load", t.asked[0].includes(id) &&
+		same(t.read("presets.json"), scenarios) && t.reloads() === 1);
+}
+
 if (failed > 0) {
 	console.error(`${failed} check(s) failed`);
 	process.exit(1);

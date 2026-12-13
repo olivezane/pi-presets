@@ -16,6 +16,13 @@ function create(cfg, name, preset) {
   cfg.presets[name] = preset;
 }
 
+export function deletionBlock(cfg, name) {
+  if (name === cfg.active) return 'Cannot delete the active preset "' + name + '". Switch first.';
+  if (name === (cfg.default ?? "default")) return 'Cannot delete the default preset "' + name + '". Change it first.';
+  const children = names(cfg).filter((key) => cfg.presets[key].extends === name);
+  if (children.length) return "Still inherited by: " + children.join(", ");
+}
+
 export async function manage(ctx, data, action, args) {
   const { cfg, catalog, state } = data;
   const [name, other] = args;
@@ -43,12 +50,10 @@ export async function manage(ctx, data, action, args) {
     if (state.active === name) state.active = other;
     if ((cfg.default ?? "default") === name) cfg.default = other;
   } else {
-    if (name === cfg.active) throw new Error('Cannot delete the active preset "' + name + '". Switch first.');
-    if (name === (cfg.default ?? "default")) throw new Error('Cannot delete the default preset "' + name + '". Change it first.');
-    const children = names(cfg).filter((key) => cfg.presets[key].extends === name);
-    if (children.length) throw new Error("Still inherited by: " + children.join(", "));
+    const reason = deletionBlock(cfg, name);
+    if (reason) throw new Error(reason);
     if (!ctx.hasUI) throw new Error("Deleting a preset needs the interactive UI for confirmation.");
-    if (!await ctx.ui.confirm('Delete preset "' + name + '"?', "The preset will be removed. Backups are kept.")) {
+    if (!await ctx.ui.confirm(`删除预设 ${name}？`, "删除后仍会保留历史备份。")) {
       ctx.ui.notify("Deletion cancelled.", "info");
       return false;
     }

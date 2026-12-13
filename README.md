@@ -10,7 +10,11 @@ pi install git:github.com/olivezane/pi-presets
 
 第一次使用时，切换器会把当前包列表当作 `default` 预设。通过用户级包安装的切换器会自动加入共享包，切换后仍然可以用 `/preset`。
 
-在 Pi 里创建一个预设，先预览，再切换。
+在 Pi 里输入 `/preset`，按回车打开菜单。每个子命令旁都有中文说明。用 ↑ ↓ 选择，回车确认，Esc 取消。选中命令后，菜单会提示你选择预设、包或备份，需要输入名字或包来源时会显示输入框。
+
+例如，要在切换前检查 `web` 预设，选 `diff`，再选 `web`。确认改动后，重新打开菜单，选 `use` 和 `web` 就能切换。
+
+也可以直接输入完整命令。下面这组命令会新建预设、添加包、预览差异，再切换过去。
 
 ```text
 /preset create web
@@ -20,7 +24,7 @@ pi install git:github.com/olivezane/pi-presets
 /preset use default
 ```
 
-输入 `/preset ` 后可以补全动作和预设名。输入 `/preset remove web ` 可以补全包来源。预设名和包来源按空白分词，不能含空格。
+输入 `/preset ` 后可以按英文前缀或中文关键词筛选子命令。例如，输入 `/preset 备份`，用 Tab 补全为对应的英文命令。也可以补全预设名和包来源。预设名和包来源按空白分词，不能含空格。
 
 ## 配置格式与同步
 
@@ -29,13 +33,14 @@ pi install git:github.com/olivezane/pi-presets
 - 手动改了 `presets.json`，想让这些改动生效，用 `/preset apply`。
 - 用 `pi install`、`pi config` 或其他方式改了磁盘配置，想保留这些改动，用 `/preset sync`。它会更新当前预设的包、受管设置和专用 MCP 配置，再重新应用。
 - 两边都改过时，先用 `/preset diff` 核对。两条命令的同步方向相反，不会自动合并冲突。
-- 用 `/preset delete web` 删除预设。只输入 `/preset remove web` 会得到提示，不能删除预设。
+- 用 `/preset delete web` 删除预设。交互界面中，输入 `/preset remove web` 会列出可以从 `web` 移除的包，预设本身会保留。
 
 ## 命令
 
 | 命令 | 作用 |
 | --- | --- |
-| `/preset` 或 `/preset help` | 查看用法和预设名 |
+| `/preset` | 打开子命令菜单。没有交互界面时显示帮助 |
+| `/preset help` | 查看所有子命令的用法和中文说明 |
 | `/preset list` | 列出包数、当前预设、默认预设及继承关系 |
 | `/preset show [名字]` | 查看共享、继承和独有的包，以及覆盖项名称和 MCP 模式 |
 | `/preset diff [名字]` | 预览从磁盘配置切到目标预设的变化。省略名字时比较当前预设 |
@@ -49,12 +54,14 @@ pi install git:github.com/olivezane/pi-presets
 | `/preset delete <名字>` | 交互确认后删除预设，保留历史备份 |
 | `/preset add [名字] <source...>` | 给当前或指定预设加包。名字不存在时会创建 |
 | `/preset remove [名字] <source...>` | 移除包，或在当前预设中排除继承的包 |
-| `/preset shared` | 查看共享包 |
+| `/preset shared` 或 `/preset shared list` | 查看共享包 |
 | `/preset shared add\|remove <source...>` | 编辑共享包 |
 | `/preset update [名字...\|*]` | 按预设更新包。省略名字或传 `*` 时更新全部 |
 | `/preset backups` | 列出历史备份编号，最新的排在前面 |
 | `/preset restore <编号>` | 交互确认后恢复一份备份，恢复前还会备份当前文件 |
 | `/preset disable` | 交互确认后从用户包列表和预设中移除切换器，保留预设数据 |
+
+菜单里的 `shared` 可以查看、添加或移除共享包。`update` 可以选一个预设或全部预设。从菜单执行 `sync` 或 `apply` 时会先确认写入方向。删除预设、恢复备份和停用插件也需要确认。
 
 当前预设、默认预设和仍有子预设的父预设不能删除。可以先切换、修改默认项，或调整继承关系。
 
