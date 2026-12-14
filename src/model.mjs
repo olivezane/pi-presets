@@ -53,6 +53,30 @@ function validateMcp(value, label) {
   }
 }
 
+export const thinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+function validateSession(session, name) {
+  if (session === undefined) return;
+  const invalid = (key) => { throw new Error("Invalid session" + key + " in " + name); };
+  if (!isObject(session)) invalid("");
+  const text = (v) => typeof v === "string" && v.trim();
+  for (const [key, value] of Object.entries(session)) {
+    if (key === "tools" && Array.isArray(value) && value.every((v) => text(v) && !/\s/.test(v))) continue;
+    if (key === "instructions" && text(value)) continue;
+    if (key === "instructionsFile" && [value].flat().every(text)) continue;
+    invalid("." + key);
+  }
+}
+
+function mergeSession(base, layer) {
+  const result = { ...base, ...layer };
+  if (base.instructions && layer.instructions) result.instructions = base.instructions + "\n\n" + layer.instructions;
+  if (base.instructionsFile && layer.instructionsFile) {
+    result.instructionsFile = [base.instructionsFile, layer.instructionsFile].flat();
+  }
+  return result;
+}
+
 function validateConfig(cfg) {
   if (cfg?.version !== PRESETS_VERSION) {
     throw new Error(`Unsupported presets.json format. Expected "version": ${PRESETS_VERSION}. See the README for the current format.`);
@@ -61,6 +85,7 @@ function validateConfig(cfg) {
   if (cfg.base !== undefined && (!isObject(cfg.base) || own(cfg.base, "packages") || own(cfg.base, "mcp"))) {
     throw new Error("base must be a settings object. Use shared and sharedMcp for packages and MCP.");
   }
+  validateSession(cfg.base?.session, "base");
   validatePackages(cfg.shared, "presets.json shared");
   if (cfg.sharedMcp !== undefined) validateMcp(cfg.sharedMcp, "sharedMcp");
   for (const key of ["active", "default"]) {
@@ -71,6 +96,7 @@ function validateConfig(cfg) {
   for (const [name, p] of Object.entries(cfg.presets)) {
     validateName(name);
     if (!isObject(p)) throw new Error("Invalid preset " + name);
+    validateSession(p.session, name);
     validatePackages(p.packages, 'Preset "' + name + '" packages');
     if (p.extends !== undefined && (typeof p.extends !== "string" || !own(cfg.presets, p.extends))) {
       throw new Error("Unknown parent of preset " + name);
@@ -78,7 +104,7 @@ function validateConfig(cfg) {
     if (p.exclude !== undefined && (!Array.isArray(p.exclude) || p.exclude.some((s) => typeof s !== "string" || !s.trim()))) {
       throw new Error("Invalid exclude list in " + name);
     }
-    if (p.unset !== undefined && (!Array.isArray(p.unset) || p.unset.some((k) => typeof k !== "string" || k === "packages"))) {
+    if (p.unset !== undefined && (!Array.isArray(p.unset) || p.unset.some((k) => typeof k !== "string" || k === "packages" || k === "session"))) {
       throw new Error("Invalid unset list in " + name);
     }
     if (p.mcp !== undefined) validateMcp(p.mcp, name);
@@ -133,7 +159,7 @@ export class Catalog {
     return chain;
   }
 
-  resolve(name) {
+  resolve(name, { includeBaseSession = true } = {}) {
     const layers = this.chain(name);
     const packages = new Map();
     const origins = new Map();
@@ -148,12 +174,15 @@ export class Catalog {
       origins.set(id, origin);
     };
     for (const entry of this.cfg.shared ?? []) put(entry, null);
-    let overrides = { ...this.cfg.base };
+    let { session = {}, ...overrides } = this.cfg.base ?? {};
+    if (!includeBaseSession) session = {};
     const unset = new Set();
     let mode = "shared";
     let custom;
     for (const layer of layers) {
-      const { extends: _parent, exclude, packages: entries, unset: omitted, mcp, mcpMode, ...fields } = this.cfg.presets[layer];
+      const { extends: _parent, exclude, packages: entries, unset: omitted, mcp, mcpMode,
+        session: behavior, ...fields } = this.cfg.presets[layer];
+      if (behavior) session = mergeSession(session, behavior);
       for (const source of exclude ?? []) {
         const id = this.key(source);
         packages.delete(id);
@@ -171,7 +200,7 @@ export class Catalog {
         custom = mcp;
       }
     }
-    return { packages: [...packages.values()], origins, conflicts, overrides, unset, mode, custom };
+    return { packages: [...packages.values()], origins, conflicts, overrides, unset, mode, custom, session };
   }
 
   // Recreate just the local differences against the parent and shared packages.

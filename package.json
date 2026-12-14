@@ -1,13 +1,14 @@
 {
   "name": "pi-presets",
   "version": "0.1.0",
-  "description": "Switch the set of pi extensions per scenario: named presets in ~/.pi/agent/presets.json, applied to settings.json and reloaded",
+  "description": "Switch Pi presets for packages, MCP, models, thinking levels, tools and session instructions",
   "keywords": [
     "pi-package"
   ],
   "license": "MIT",
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "*"
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
   },
   "scripts": {
     "test": "node test/main.mjs"

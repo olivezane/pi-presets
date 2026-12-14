@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { DefaultPackageManager, getAgentDir, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { CONFIG_DIR_NAME, DefaultPackageManager, getAgentDir, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { selectPreset } from "../src/selector.ts";
 import { registerPresets } from "../src/commands.mjs";
 
 export default function (pi: ExtensionAPI) {
@@ -19,6 +20,8 @@ export default function (pi: ExtensionAPI) {
   const file = realpathSync(fileURLToPath(import.meta.url));
   registerPresets(pi, {
     dir,
+    selector: selectPreset,
+    configDir: CONFIG_DIR_NAME,
     identity: typeof getIdentity === "function" ? (source: string) => getIdentity.call(packages, source, "user") : undefined,
     update: (settings) => manager(settings).update(),
     self: () => {

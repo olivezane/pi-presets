@@ -27,7 +27,11 @@ async function setup({ settings, presets, mcp, files = {}, reloadThrows = false,
 	const hooks = {};
 	registerPresets({
 		registerCommand: (_name, options) => { cmd = options; },
-		on: (_event, handler) => { shutdown = handler; },
+		registerFlag() {},
+		registerShortcut() {},
+		getThinkingLevel: () => "medium",
+		getActiveTools: () => ["read", "write"],
+		on: (event, handler) => { if (event === "session_shutdown") shutdown = handler; },
 	}, {
 		dir, self: () => self,
 		update: async (options) => {
@@ -168,7 +172,7 @@ for (const version of [undefined, 1, "2", 3]) {
 	ok("active is web", t.read("presets.json").active === "web");
 
 	await t.cmd.handler("web", t.ctx);
-	ok("bare /preset <name> rejected with hint", t.last().startsWith('error: "web" is a preset, not an action.'));
+	ok("bare /preset <name> switches directly", t.reloads() === 2 && t.read("presets.json").active === "web");
 
 	await t.cmd.handler("use default", t.ctx);
 	const settingsBefore = snapshot();
@@ -915,7 +919,7 @@ async function menuSetup(options = {}) {
 		completions.every(({ label, description }) => menu.some((s) => s.startsWith(label + " ") && description.startsWith(s.slice(label.length).trim()))));
 	ok("Chinese terms complete to invokable English commands", t.cmd.getArgumentCompletions("切换").some((item) => item.value === "use") &&
 		t.cmd.getArgumentCompletions("shared 移除")[0].value === "shared remove");
-	ok("preset completions explain scope and count", t.cmd.getArgumentCompletions("use d")[0].description === "当前 · 默认 · 1 个包");
+	ok("preset completions explain scope and count", t.cmd.getArgumentCompletions("use d")[0].description === "全局当前 · 默认 · 1 个包 · MCP 共享");
 	ok("delete completion omits protected names", same(t.cmd.getArgumentCompletions("delete ").map((item) => item.value), ["delete web"]));
 	await t.choose("help");
 	ok("help includes syntax and explanations", t.last().includes("/preset create <name> [parent]") && t.last().includes("新建预设"));
@@ -1001,4 +1005,5 @@ if (failed > 0) {
 	console.error(`${failed} check(s) failed`);
 	process.exit(1);
 }
+await import("./session.mjs");
 console.log("all checks passed");

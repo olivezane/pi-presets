@@ -33,8 +33,10 @@ export async function manage(ctx, data, action, args) {
   }
   requireName(cfg, name);
   if (action === "clone") {
-    const { overrides, unset, mode, custom, packages } = catalog.resolve(name);
+    // The clone inherits base.session again. Avoid appending its instructions twice.
+    const { overrides, unset, mode, custom, packages, session } = catalog.resolve(name, { includeBaseSession: false });
     const copy = { ...overrides, mcpMode: mode };
+    if (Object.keys(session).length) copy.session = session;
     if (unset.size) copy.unset = [...unset];
     if (mode === "custom") copy.mcp = custom;
     create(cfg, other, copy);
@@ -144,9 +146,17 @@ export function describe(data, name) {
     " — " + count + (count === 1 ? " package" : " packages") + (parent ? " (extends " + parent + ")" : "");
 }
 
+export function sessionDetails(session) {
+  const lines = [];
+  if (session.tools) lines.push("Tools: " + (session.tools.join(", ") || "(none)"));
+  if (session.instructions) lines.push("Instructions: inline");
+  if (session.instructionsFile) lines.push("Instructions files: " + [session.instructionsFile].flat().join(", "));
+  return lines;
+}
+
 export function show(data, name) {
   const { catalog } = data;
-  const { packages, origins, conflicts, overrides, mode } = catalog.resolve(name);
+  const { packages, origins, conflicts, overrides, mode, session } = catalog.resolve(name);
   const list = (filter) => packages.filter((p) => filter(origins.get(catalog.key(p)))).map(sourceOf).join(", ") || "(none)";
   return [
     describe(data, name),
@@ -155,6 +165,7 @@ export function show(data, name) {
     "Preset only: " + list((layer) => layer === name),
     "Settings overrides: " + (Object.keys(overrides).join(", ") || "(none)"),
     "MCP: " + mode,
+    ...sessionDetails(session),
     ...(conflicts.size ? ["Overridden packages: " + [...conflicts].join(", ")] : []),
   ].join("\n");
 }

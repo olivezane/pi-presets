@@ -1,4 +1,5 @@
 import { deletionBlock, names, requireName } from "./actions.mjs";
+import { choices } from "./choices.mjs";
 import { sourceOf, validateName } from "./model.mjs";
 
 // The menu, help and argument completions share the same command descriptions.
@@ -28,6 +29,8 @@ const sharedCommands = [
   ["add", "<source...>", "添加共享包"],
   ["remove", "<source...>", "移除共享包"],
 ];
+
+export const isAction = (action) => commands.some(([name]) => name === action);
 
 export const help = commands.map(([name, args, description]) =>
   ("/preset " + name + (args ? " " + args : "")).padEnd(40) + description).join("\n");
@@ -95,14 +98,15 @@ async function packageArgs(ui, data, op, target) {
 
 // Return argument tokens to the normal command handler. An undefined result
 // cancels the entire operation, even when the remaining arguments are optional.
-export async function promptArgs(ui, data, action, args, fromMenu) {
+export async function promptArgs(ui, data, action, args, fromMenu, select) {
   const { cfg } = data;
   const all = names(cfg);
   const context = `当前 ${cfg.active ?? "无"} · 默认 ${cfg.default ?? "default"}`;
-  const preset = (title) => pick(ui, title + "  " + context, all, "还没有预设，请先用 /preset create 新建。");
+  const options = ["use", "show", "diff"].includes(action) ? choices(data) : all;
+  const preset = (title) => pick(ui, title + "  " + context, options, "还没有预设，请先用 /preset create 新建。");
   const [first] = args;
   if (action === "use" && !first) {
-    const chosen = await preset("切换预设");
+    const chosen = select && options.length ? await select() : await preset("切换预设");
     return chosen && [chosen];
   }
   if (fromMenu && ["show", "diff", "default"].includes(action)) {
